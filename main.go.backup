@@ -1,0 +1,213 @@
+package main
+
+import (
+	"database/sql"
+	"fmt"
+	"log"
+
+	_ "github.com/lib/pq"
+)
+
+type User struct {
+	Id   int
+	Name string
+	Age  int
+}
+
+func isValidAge(age int) bool {
+	return age >= 0 && age <= 120
+}
+
+func isValidName(name string) bool {
+	if len(name) == 0 {
+		return false
+	}
+	for _, ch := range name {
+		if !((ch >= 'a' && ch <= 'z') ||
+			(ch >= 'A' && ch <= 'Z') ||
+			(ch >= 'а' && ch <= 'я') ||
+			(ch >= 'А' && ch <= 'Я') ||
+			ch == 'ё' || ch == 'Ё' ||
+			ch == ' ' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func main() {
+	connStr := "user=postgres password=2032 dbname=test sslmode=disable"
+	db, err := sql.Open("postgres", connStr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	for {
+		fmt.Println("\n=== Список действий ===")
+		fmt.Println("1. Добавить запись")
+		fmt.Println("2. Вывести все записи")
+		fmt.Println("3. Найти запись")
+		fmt.Println("4. Обновить запись")
+		fmt.Println("5. Удалить запись")
+		fmt.Println("0. Закрыть программу")
+		fmt.Println("=======================")
+		fmt.Println("\nВыберите действие: ")
+
+		var choice int
+		_, err := fmt.Scan(&choice)
+		if err != nil {
+			fmt.Println("Такой команды нет. Пожалуйста, введите число от 0 до 5.")
+			continue
+		}
+
+		switch choice {
+		case 1:
+			var name string
+			var age int
+
+			fmt.Println("Введите имя: ")
+			fmt.Scan(&name)
+
+			if !isValidName(name) {
+				fmt.Println("Имя не может быть пустым и может содержать только буквы, пробелы и дефисы")
+				continue
+			}
+			fmt.Println("Введите возраст: ")
+			fmt.Scan(&age)
+			if !isValidAge(age) {
+				fmt.Println("Возраст может быть в диапазоне от 0 до 120 лет")
+				continue
+			}
+
+			_, err := db.Exec("insert into users (name, age) values ($1, $2)", name, age)
+			if err != nil {
+				fmt.Println("Ошибка добавления", err)
+			} else {
+				fmt.Println("Пользователь", name, "добавлен")
+			}
+		case 2:
+			rows, err := db.Query("select id, name, age from users")
+			if err != nil {
+				fmt.Printf("Ошибка чтения: %v\n", err)
+				continue
+			}
+			defer rows.Close()
+
+			fmt.Println("\nСписок пользователей:")
+			count := 0
+			for rows.Next() {
+				var u User
+				err = rows.Scan(&u.Id, &u.Name, &u.Age)
+				if err != nil {
+					fmt.Printf("Ошибка чтения строки: %v\n", err)
+					continue
+				}
+				fmt.Printf("ID: %d | имя: %s | возраст: %d\n", u.Id, u.Name, u.Age)
+				count++
+			}
+
+			if count == 0 {
+				fmt.Println("В системе нет пользователей.")
+			}
+		case 3:
+			var searchName string
+			fmt.Println("Введите имя искомого пользователя: ")
+			fmt.Scan(&searchName)
+
+			rows, err := db.Query("select id, name, age from users where name = $1", searchName)
+			if err != nil {
+				fmt.Println("Ошибка чтения:", err)
+				continue
+			}
+			defer rows.Close()
+
+			fmt.Println("\nРезультаты поиска:")
+			found := false
+			for rows.Next() {
+				var u User
+				err = rows.Scan(&u.Id, &u.Name, &u.Age)
+				if err != nil {
+					fmt.Println("Ошибка чтения: ", err)
+					continue
+				}
+				fmt.Printf("ID: %d | имя: %s | возраст: %d\n", u.Id, u.Name, u.Age)
+				found = true
+			}
+
+			if !found {
+				fmt.Println("Пользователи с именем ", searchName, " не найдены.")
+			}
+		case 4:
+			var targetId int
+			var newAge int
+			var exists bool
+
+			fmt.Println("\nВведите ID пользователя: ")
+			fmt.Scan(&targetId)
+
+			err = db.QueryRow("select exists(select 1 from users where id = $1)", targetId).Scan(&exists)
+			if err != nil {
+				fmt.Printf("Ошибка проверки: %v\n", err)
+				continue
+			}
+			if !exists {
+				fmt.Printf("Пользователь с ID %d не найден.\n", targetId)
+				continue
+			}
+
+			fmt.Println("Введите новый возраст: ")
+			fmt.Scan(&newAge)
+			if !isValidAge(newAge) {
+				fmt.Println("Возраст может быть в диапазоне от 0 до 120 лет")
+				continue
+			}
+
+			result, err := db.Exec("update users set age = $1 where id = $2", newAge, targetId)
+			if err != nil {
+				fmt.Printf("Ошибка обновления возраста: %v\n", err)
+				continue
+			}
+			rowsAffected, _ := result.RowsAffected()
+			if rowsAffected == 0 {
+				fmt.Println("Пользователь с таким ID не найден.")
+			} else {
+				fmt.Printf("Возраст пользователя обновлён до %d\n", newAge)
+			}
+		case 5:
+			var deleteID int
+			var confirm string
+			var exists bool
+
+			fmt.Println("\nВведите ID пользователя для удаления: ")
+			fmt.Scan(&deleteID)
+			err = db.QueryRow("select exists(select 1 from users where id = $1)", deleteID).Scan(&exists)
+			if err != nil {
+				fmt.Printf("Ошибка проверки: %v\n", err)
+				continue
+			}
+			if !exists {
+				fmt.Println("\nПользователь с ID ", deleteID, " не найден.")
+				continue
+			}
+			fmt.Println("Вы уверены? Напишите ''да'' для подтверждения: ")
+			fmt.Scan(&confirm)
+
+			if confirm != "да" {
+				fmt.Println("Удаление отменено")
+			} else {
+				_, err := db.Exec("delete from users where id = $1", deleteID)
+				if err != nil {
+					fmt.Println("Ошибка удаления:", err)
+					continue
+				}
+
+				fmt.Println("Пользователь с ID: ", deleteID, " удалён")
+			}
+		case 0:
+			fmt.Println("До свидания!")
+			return
+		default:
+			fmt.Println("Введите число от 0 до 5")
+		}
+	}
+}
